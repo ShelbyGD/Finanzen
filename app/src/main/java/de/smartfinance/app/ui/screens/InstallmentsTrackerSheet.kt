@@ -162,106 +162,172 @@ fun InstallmentsTrackerSheet(
 
     var quickPayInstallment by remember { mutableStateOf<InstallmentEntity?>(null) }
     var itemToDelete by remember { mutableStateOf<InstallmentEntity?>(null) }
-    var isSummaryExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val isEmptyState = installments.isEmpty() && folders.isEmpty()
+    val activeInstallmentsCount = remember(installmentStates) {
+        installmentStates.count { !it.isFullyPaid }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // --- 1. EINKLAPPBARE SUMMEN-KACHEL GANZ OBEN (100 % CLEAN LOOK OHNE EMOJIS) ---
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+        if (isEmptyState) {
+            // --- LEER-ZUSTAND: Genau EINE cleane M3-Karte ohne doppelte Header/Buttons ---
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { isSummaryExpanded = !isSummaryExpanded },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (!isSummaryExpanded) {
-                                    "Raten & Offene Posten: ${SmartFinanceEngine.formatEuro(totalOpenDebt)} offen"
-                                } else {
-                                    "Raten & Offene Posten"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (!isSummaryExpanded) {
-                                    "Tippen zum Ausklappen • ${installmentStates.count { !it.isFullyPaid }} aktive Posten"
-                                } else {
-                                    "Vollautomatische Tilgungsberechnung & Ordner"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        // Buttons nebeneinander: "+ Ordner", "+ Posten" und Einklapp-Pfeil
+                        Text(
+                            text = "Keine Raten oder offenen Posten",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Text(
+                            text = "Hier kannst du Finanzierungen, Nachzahlungen oder Ratenkäufe in übersichtlichen Ordnern organisieren. Die Beträge sinken an jedem Fälligkeitstag vollautomatisch.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
                                 onClick = { showCreateFolderDialog = true },
                                 shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(text = "+ Ordner", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text(
+                                    text = "+ Ordner",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
-
                             Button(
                                 onClick = {
                                     editingInstallment = null
-                                    targetFolderForNewItem = allFolderNames.firstOrNull() ?: "Sonstiges"
+                                    targetFolderForNewItem = "Sonstiges"
                                     showAddEditDialog = true
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(text = "+ Posten", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-
-                            IconButton(
-                                onClick = { isSummaryExpanded = !isSummaryExpanded },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isSummaryExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                    contentDescription = if (isSummaryExpanded) "Zuklappen" else "Aufklappen",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
+                                Text(
+                                    text = "+ Posten",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
                     }
+                }
+            }
+        } else {
+            // --- AKTIVER ZUSTAND: Schlanke Aktionsleiste ohne doppelten Screen-Titel ---
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (activeInstallmentsCount == 1) "1 aktiver Posten" else "$activeInstallmentsCount aktive Posten",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (totalOpenDebt > 0.0) {
+                            Text(
+                                text = "${SmartFinanceEngine.formatEuro(totalOpenDebt)} offen",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
-                    AnimatedVisibility(visible = isSummaryExpanded) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { showCreateFolderDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         ) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            Text(
+                                text = "+ Ordner",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
 
-                            // Klare Abzugs-Logik: Urspr. Gesamt - Bereits bezahlt = Aktuell noch offen
+                        Button(
+                            onClick = {
+                                editingInstallment = null
+                                targetFolderForNewItem = allFolderNames.firstOrNull() ?: "Sonstiges"
+                                showAddEditDialog = true
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "+ Posten",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Kompakte Summen-Übersicht (direkt sichtbar, sobald Posten existieren)
+            if (installments.isNotEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -269,46 +335,64 @@ fun InstallmentsTrackerSheet(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Urspr. Gesamtbetrag",
+                                        text = "Urspr. Gesamt",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = SmartFinanceEngine.formatEuro(totalOriginalDebt),
-                                        fontSize = 16.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
 
-                                Column(modifier = Modifier.weight(1.1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
                                     Text(
-                                        text = "Bereits bezahlt",
+                                        text = "Bezahlt",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF1B873F)
+                                        color = Color(0xFF10B981),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = "-${SmartFinanceEngine.formatEuro(totalPaidSoFar)}",
-                                        fontSize = 16.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF1B873F)
+                                        color = Color(0xFF10B981),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
 
-                                Column(modifier = Modifier.weight(1.2f), horizontalAlignment = Alignment.End) {
+                                Column(
+                                    modifier = Modifier.weight(1.1f),
+                                    horizontalAlignment = Alignment.End
+                                ) {
                                     Text(
-                                        text = "Aktuell noch offen",
+                                        text = "Noch offen",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (totalOpenDebt > 0.0) MaterialTheme.colorScheme.error else Color(0xFF1B873F)
+                                        color = if (totalOpenDebt > 0.0) MaterialTheme.colorScheme.error else Color(0xFF10B981),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = SmartFinanceEngine.formatEuro(totalOpenDebt),
-                                        fontSize = 19.sp,
+                                        fontSize = 17.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (totalOpenDebt > 0.0) MaterialTheme.colorScheme.error else Color(0xFF1B873F)
+                                        color = if (totalOpenDebt > 0.0) MaterialTheme.colorScheme.error else Color(0xFF10B981),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -316,40 +400,49 @@ fun InstallmentsTrackerSheet(
                             if (monthlyLoadActive > 0.0) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = "Laufende Raten diesen Monat:",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
                                     Text(
                                         text = "-${SmartFinanceEngine.formatEuro(monthlyLoadActive)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
 
-                            // Tilgungsfortschritt-Balken
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     val percent = (overallProgressFraction * 100).roundToInt()
                                     Text(
-                                        text = "Gesamttilgung: $percent% getilgt",
+                                        text = "Gesamttilgung: $percent%",
                                         style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = "${SmartFinanceEngine.formatEuro(totalPaidSoFar)} von ${SmartFinanceEngine.formatEuro(totalOriginalDebt)}",
+                                        text = "${SmartFinanceEngine.formatEuro(totalPaidSoFar)} / ${SmartFinanceEngine.formatEuro(totalOriginalDebt)}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                                 LinearProgressIndicator(
@@ -358,7 +451,7 @@ fun InstallmentsTrackerSheet(
                                         .fillMaxWidth()
                                         .height(8.dp)
                                         .clip(RoundedCornerShape(4.dp)),
-                                    color = Color(0xFF2E7D32),
+                                    color = MaterialTheme.colorScheme.primary,
                                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                                 )
                             }
@@ -366,62 +459,8 @@ fun InstallmentsTrackerSheet(
                     }
                 }
             }
-        }
 
-        // --- 2. ORDNER-STRUKTUR MIT GRUPPIERTEN POSTEN ---
-        if (installments.isEmpty() && folders.isEmpty()) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Keine Raten oder offenen Posten",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Hier kannst du Finanzierungen, Nachzahlungen oder Ratenkäufe in übersichtlichen Ordnern organisieren. Die Beträge sinken an jedem Fälligkeitstag vollautomatisch!",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { showCreateFolderDialog = true },
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(imageVector = Icons.Default.CreateNewFolder, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = "Ordner anlegen")
-                            }
-                            Button(
-                                onClick = {
-                                    editingInstallment = null
-                                    targetFolderForNewItem = "Sonstiges"
-                                    showAddEditDialog = true
-                                },
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(imageVector = Icons.Default.Add, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = "Posten anlegen")
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            // Für jeden Ordner eine aufklappbare Karte
+            // Für jeden Ordner eine direkt ausgeklappte Karte
             items(allFolderNames, key = { it }) { folderName ->
                 val folderEntity = folders.find { it.name.equals(folderName, ignoreCase = true) }
                     ?: InstallmentFolderEntity(name = folderName)

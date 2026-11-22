@@ -329,10 +329,10 @@ fun SmartFinanceRootApp(viewModel: SmartFinanceViewModel) {
                         Column(
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            val topBarHeading = if (currentDestination == DrawerDestination.COCKPIT) {
-                                selectedBottomTab.label
-                            } else {
-                                currentDestination.title
+                            val topBarHeading = when (currentDestination) {
+                                DrawerDestination.COCKPIT -> selectedBottomTab.label
+                                DrawerDestination.INSTALLMENTS -> "Raten & Posten"
+                                else -> currentDestination.title
                             }
                             Text(
                                 text = topBarHeading,
