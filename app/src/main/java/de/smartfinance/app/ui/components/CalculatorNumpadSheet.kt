@@ -63,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.smartfinance.app.data.local.BillingInterval
@@ -326,6 +327,9 @@ fun CalculatorNumpadSheet(
                                 text = "➖ Ausgabe",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 color = if (isExpense) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -349,6 +353,9 @@ fun CalculatorNumpadSheet(
                                 text = "➕ Einnahme",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 color = if (!isExpense) Color(0xFF003314) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -359,13 +366,16 @@ fun CalculatorNumpadSheet(
             // 1. 1-Tap Sprach-Buchung ("Smart Voice Entry" per Mikrofon)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Individuelle Buchung & Sprach-Eingabe",
+                    text = "Buchung erfassen",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
 
                 FilledTonalButton(
@@ -395,7 +405,11 @@ fun CalculatorNumpadSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Sprach-Buchung")
+                    Text(
+                        text = "Sprach-Buchung",
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
 
@@ -692,8 +706,20 @@ fun CalculatorNumpadSheet(
                 OutlinedTextField(
                     value = titleText,
                     onValueChange = { titleText = it },
-                    label = { Text("Bezeichnung (optional)") },
-                    placeholder = { Text(selectedCategory?.name ?: "z. B. Wocheneinkauf") },
+                    label = {
+                        Text(
+                            text = "Bezeichnung (optional)",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            text = selectedCategory?.name ?: "z. B. Wocheneinkauf",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -703,9 +729,16 @@ fun CalculatorNumpadSheet(
                         val parsed = v.filter { it.isDigit() }.toIntOrNull()
                         if (parsed != null) dueDayOfMonth = parsed.coerceIn(1, 31)
                     },
-                    label = { Text("Tag (1-31)") },
+                    label = {
+                        Text(
+                            text = "Tag (1-31)",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     singleLine = true,
-                    modifier = Modifier.width(96.dp)
+                    modifier = Modifier.width(104.dp)
                 )
             }
 

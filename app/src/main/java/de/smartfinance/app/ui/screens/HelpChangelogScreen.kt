@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.smartfinance.app.BuildConfig
 import de.smartfinance.app.core.AppHelpRegistry
@@ -43,9 +44,9 @@ import de.smartfinance.app.core.HelpEntry
 
 /**
  * Hilfe-, Feature- & Changelog-Zentrale (`AppHelpRegistry.kt`):
- * - Zeigt prominent die aktuelle Version `v1.0.X (Build #Y)`
- * - Integrierte Suchleiste über alle 13 Kernfunktionen
- * - Alle 13 aufklappbaren Erklär-Karten mit Schritt-für-Schritt-Anleitung & Beispielen
+ * - Zeigt prominent die aktuelle Version `v1.1.X (Build #Y)`
+ * - Integrierte Suchleiste über alle Anleitungen
+ * - Aufklappbare Erklär-Karten mit Schritt-für-Schritt-Anleitung & Beispielen
  * - Update-Changelog ("Was ist neu?")
  */
 @Composable
@@ -53,10 +54,11 @@ fun HelpChangelogScreen(
     highlightChangelogInitially: Boolean = false
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    val allHelpItems = AppHelpRegistry.helpEntries
     val filteredEntries = remember(searchQuery) { AppHelpRegistry.search(searchQuery) }
     val expandedState = remember {
         mutableStateMapOf<String, Boolean>().apply {
-            AppHelpRegistry.helpEntries.firstOrNull()?.let { put(it.id, true) }
+            allHelpItems.firstOrNull()?.let { put(it.id, true) }
         }
     }
 
@@ -65,7 +67,7 @@ fun HelpChangelogScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. App-Info & Versions-Header (`v1.0.X (Build #Y)`)
+        // 1. App-Info & Versions-Header (`v1.1.X (Build #Y)`)
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -74,14 +76,15 @@ fun HelpChangelogScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -91,10 +94,12 @@ fun HelpChangelogScreen(
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "SmartFinance 2026 Hilfe-Zentrale",
+                                text = "AuraFinance AI Hilfe-Zentrale",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Surface(
@@ -106,12 +111,14 @@ fun HelpChangelogScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
                     Text(
-                        text = "Alle 13 Kernfunktionen im Detail erklärt • 100 % lokal • In-Place-Update-fähig (versionCode ${BuildConfig.VERSION_CODE})",
+                        text = "${allHelpItems.size} Anleitungen • 100 % lokal • In-Place-Update-fähig",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
