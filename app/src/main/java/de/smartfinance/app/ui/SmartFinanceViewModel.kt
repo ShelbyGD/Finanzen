@@ -198,6 +198,10 @@ class SmartFinanceViewModel(application: Application) : AndroidViewModel(applica
     val settingsState: StateFlow<UserSettingsState> = preferences.settingsState
     val geminiVaultState: StateFlow<GeminiVaultState> = apiKeyManager.vaultState
 
+    val billingCycleStartDay: StateFlow<Int> = preferences.settingsState
+        .map { it.billingStartDay }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.settingsState.value.billingStartDay)
+
     val isAppLockEnabled: StateFlow<Boolean> = preferences.settingsState
         .map { it.isAppLockEnabled }
         .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.settingsState.value.isAppLockEnabled)
@@ -397,9 +401,10 @@ class SmartFinanceViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun yearMonthForPage(page: Int): YearMonth {
+    fun yearMonthForPage(page: Int, startDay: Int = billingCycleStartDay.value): YearMonth {
         val offset = (page - baseMonthIndex).toLong()
-        return YearMonth.from(LocalDate.now()).plusMonths(offset)
+        val activeYm = SmartFinanceEngine.resolveActiveYearMonth(LocalDate.now(), startDay)
+        return activeYm.plusMonths(offset)
     }
 
     fun analyzeForPage(
@@ -410,7 +415,7 @@ class SmartFinanceViewModel(application: Application) : AndroidViewModel(applica
         insts: List<InstallmentEntity>,
         settings: UserSettingsState
     ): DashboardAnalysisSnapshot {
-        val targetYm = yearMonthForPage(page)
+        val targetYm = yearMonthForPage(page, settings.billingStartDay)
         val activeTxs = txs.filter { !it.isArchived }
         return SmartFinanceEngine.analyzeMonth(
             selectedYearMonth = targetYm,
@@ -1503,8 +1508,16 @@ class SmartFinanceViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun updateBillingStartDay(day: Int) {
-        preferences.setBillingStartDay(day)
-        _snackbarMessage.value = "Abrechnungstag auf den $day. des Monats eingestellt."
+        val validDay = day.coerceIn(1, 28)
+        preferences.setBillingStartDay(validDay)
+        _selectedMonthPage.value = baseMonthIndex
+        val activeYm = SmartFinanceEngine.resolveActiveYearMonth(LocalDate.now(), validDay)
+        val (start, end) = SmartFinanceEngine.resolveBillingPeriod(activeYm, validDay)
+        _snackbarMessage.value = if (validDay == 1) {
+            "Monatsrhythmus: Kalendermonat (1. bis Monatsende)"
+        } else {
+            "Monatsrhythmus ab $validDay. (${SmartFinanceEngine.formatFullPeriodLabel(start, end)})"
+        }
     }
 
     fun updateHourlyWage(wage: Double) {

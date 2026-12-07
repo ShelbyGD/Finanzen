@@ -179,6 +179,7 @@ object SmartFinanceEngine {
 
     private val germanMonthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.GERMAN)
     private val shortDateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.GERMAN)
+    private val shortYearDateFormatter = DateTimeFormatter.ofPattern("dd.MM.yy", Locale.GERMAN)
     private val dayMonthFormatter = DateTimeFormatter.ofPattern("dd.MM.", Locale.GERMAN)
 
     fun calculateMonthsPassed(
@@ -322,11 +323,11 @@ object SmartFinanceEngine {
         savingsGoals: List<SavingsGoalEntity>,
         installments: List<InstallmentEntity> = emptyList()
     ): DashboardAnalysisSnapshot {
-        val currentYm = YearMonth.from(today)
-        val isCurrentMonth = selectedYearMonth == currentYm
-        val isFutureMonth = selectedYearMonth.isAfter(currentYm)
-
-        val (periodStart, periodEnd) = computeBillingPeriod(selectedYearMonth, billingStartDay)
+        val clampedStartDay = billingStartDay.coerceIn(1, 28)
+        val (periodStart, periodEnd) = resolveBillingPeriod(selectedYearMonth, clampedStartDay)
+        val currentYm = resolveActiveYearMonth(today, clampedStartDay)
+        val isCurrentMonth = !today.isBefore(periodStart) && !today.isAfter(periodEnd)
+        val isFutureMonth = periodStart.isAfter(today)
         val startEpoch = periodStart.toEpochDay()
         val endEpoch = periodEnd.toEpochDay()
 
@@ -413,9 +414,9 @@ object SmartFinanceEngine {
             if (histAvgExpense > 0.0) histAvgExpense else effectiveOperatingExpenses
         )
 
-        val totalDaysInMonth = selectedYearMonth.lengthOfMonth()
+        val totalDaysInMonth = (ChronoUnit.DAYS.between(periodStart, periodEnd).toInt() + 1).coerceAtLeast(1)
         val remainingDaysInMonth = when {
-            isCurrentMonth -> (totalDaysInMonth - today.dayOfMonth + 1).coerceAtLeast(1)
+            isCurrentMonth -> (ChronoUnit.DAYS.between(today, periodEnd).toInt() + 1).coerceAtLeast(1)
             isFutureMonth -> totalDaysInMonth
             else -> 1
         }
@@ -442,18 +443,20 @@ object SmartFinanceEngine {
         val (weekdayBurn, weekendBurn) = computeWeekdayWeekendBurnRate(currentYm, allTransactions)
         val projectedRemainingVariableSpend = if (isCurrentMonth) {
             var projected = 0.0
-            for (d in (today.dayOfMonth + 1)..totalDaysInMonth) {
-                val date = selectedYearMonth.atDay(d)
-                val isWeekend = date.dayOfWeek == DayOfWeek.SATURDAY || date.dayOfWeek == DayOfWeek.SUNDAY
+            var cursor = today.plusDays(1)
+            while (!cursor.isAfter(periodEnd)) {
+                val isWeekend = cursor.dayOfWeek == DayOfWeek.SATURDAY || cursor.dayOfWeek == DayOfWeek.SUNDAY
                 projected += if (isWeekend) weekendBurn else weekdayBurn
+                cursor = cursor.plusDays(1)
             }
             projected
         } else if (isFutureMonth) {
             var projected = 0.0
-            for (d in 1..totalDaysInMonth) {
-                val date = selectedYearMonth.atDay(d)
-                val isWeekend = date.dayOfWeek == DayOfWeek.SATURDAY || date.dayOfWeek == DayOfWeek.SUNDAY
+            var cursor = periodStart
+            while (!cursor.isAfter(periodEnd)) {
+                val isWeekend = cursor.dayOfWeek == DayOfWeek.SATURDAY || cursor.dayOfWeek == DayOfWeek.SUNDAY
                 projected += if (isWeekend) weekendBurn else weekdayBurn
+                cursor = cursor.plusDays(1)
             }
             projected
         } else {
@@ -534,7 +537,7 @@ object SmartFinanceEngine {
             periodRangeFormatted = periodRangeFormatted,
             isCurrentMonth = isCurrentMonth,
             isFutureForecastMonth = isFutureMonth,
-            billingStartDay = billingStartDay,
+            billingStartDay = clampedStartDay,
             actualIncome = actualIncome,
             targetIncome = targetIncome,
             actualExpensesRaw = actualExpensesRaw,
@@ -904,15 +907,70 @@ object SmartFinanceEngine {
         )
     }
 
-    fun computeBillingPeriod(yearMonth: YearMonth, billingStartDay: Int): Pair<LocalDate, LocalDate> {
-        // Abrechnungs-Starttag entfernt: immer voller Kalendermonat (billingStartDay wird ignoriert)
-        if (true) {
-            return yearMonth.atDay(1) to yearMonth.atEndOfMonth()
+    /**
+     * Berechnet den exakten Abrechnungszeitraum für einen Monat und Starttag (1..28).
+     * - startDay <= 1: voller Kalendermonat (01. bis Monatsletzter).
+     * - startDay in 2..28: startDay des gewählten Monats bis (startDay - 1) des Folgemonats
+     *   (z. B. 15.11.2026 bis 14.12.2026 – kein Tag wird doppelt gezählt).
+     */
+    fun resolveBillingPeriod(yearMonth: YearMonth, startDay: Int): Pair<LocalDate, LocalDate> {
+        val clampedStartDay = startDay.coerceIn(1, 28)
+        return if (clampedStartDay <= 1) {
+            yearMonth.atDay(1) to yearMonth.atEndOfMonth()
+        } else {
+            val start = yearMonth.atDay(clampedStartDay)
+            val end = yearMonth.plusMonths(1).atDay(clampedStartDay).minusDays(1)
+            start to end
         }
-        val prevYm = yearMonth.minusMonths(1)
-        val startDay = min(billingStartDay, prevYm.lengthOfMonth())
-        val endDay = min(billingStartDay - 1, yearMonth.lengthOfMonth())
-        return prevYm.atDay(startDay) to yearMonth.atDay(endDay)
+    }
+
+    /**
+     * Bestimmt den YearMonth des aktiven Abrechnungszyklus, in dem [today] liegt.
+     * Beispiel: am 07.12.2026 bei startDay = 15 liefert dies November 2026 (Zeitraum 15.11. – 14.12.2026).
+     */
+    fun resolveActiveYearMonth(today: LocalDate, startDay: Int): YearMonth {
+        val clampedStartDay = startDay.coerceIn(1, 28)
+        val ym = YearMonth.from(today)
+        return if (clampedStartDay <= 1 || today.dayOfMonth >= clampedStartDay) {
+            ym
+        } else {
+            ym.minusMonths(1)
+        }
+    }
+
+    /**
+     * Löst einen gewählten Kalendertag (1..31) in ein Datum innerhalb des Abrechnungszeitraums
+     * von [yearMonth] + [startDay] auf (z. B. Tag 7 im Zyklus 15.11.–14.12. -> 07.12.).
+     */
+    fun resolveDateInBillingPeriod(yearMonth: YearMonth, startDay: Int, dayOfMonth: Int): LocalDate {
+        val clampedStartDay = startDay.coerceIn(1, 28)
+        return if (clampedStartDay <= 1) {
+            yearMonth.atDay(dayOfMonth.coerceIn(1, yearMonth.lengthOfMonth()))
+        } else if (dayOfMonth >= clampedStartDay) {
+            yearMonth.atDay(dayOfMonth.coerceIn(clampedStartDay, yearMonth.lengthOfMonth()))
+        } else {
+            val nextYm = yearMonth.plusMonths(1)
+            val maxDayInNext = (clampedStartDay - 1).coerceAtMost(nextYm.lengthOfMonth()).coerceAtLeast(1)
+            nextYm.atDay(dayOfMonth.coerceIn(1, maxDayInNext))
+        }
+    }
+
+    /**
+     * Kompakte Darstellung für die TopAppBar bei individuellem Monatsrhythmus, z. B. "15.11. – 14.12.26".
+     */
+    fun formatCompactPeriodLabel(start: LocalDate, end: LocalDate): String {
+        return "${start.format(dayMonthFormatter)} – ${end.format(shortYearDateFormatter)}"
+    }
+
+    /**
+     * Volle Darstellung für die Einstellungen-Vorschau, z. B. "15.11. – 14.12.2026".
+     */
+    fun formatFullPeriodLabel(start: LocalDate, end: LocalDate): String {
+        return "${start.format(dayMonthFormatter)} – ${end.format(shortDateFormatter)}"
+    }
+
+    fun computeBillingPeriod(yearMonth: YearMonth, billingStartDay: Int): Pair<LocalDate, LocalDate> {
+        return resolveBillingPeriod(yearMonth, billingStartDay)
     }
 
     private fun computeSmoothedAnnualItems(

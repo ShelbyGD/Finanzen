@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.smartfinance.app.data.local.TransactionType
+import de.smartfinance.app.domain.SmartFinanceEngine
 import de.smartfinance.app.ui.BottomNavTab
 import de.smartfinance.app.ui.DrawerDestination
 import de.smartfinance.app.ui.SmartFinanceViewModel
@@ -107,6 +108,7 @@ import de.smartfinance.app.ui.screens.SettingsDemoScreen
 import de.smartfinance.app.ui.screens.YearlyOverviewScreen
 import de.smartfinance.app.ui.theme.SmartFinanceTheme
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 /**
  * Single-Activity Einstiegspunkt für SmartFinance 2026.
@@ -177,6 +179,7 @@ fun SmartFinanceRootApp(viewModel: SmartFinanceViewModel) {
     val financeNotes by viewModel.financeNotes.collectAsStateWithLifecycle()
     val quickTemplates by viewModel.quickTemplates.collectAsStateWithLifecycle()
     val settingsState by viewModel.settingsState.collectAsStateWithLifecycle()
+    val billingCycleStartDay by viewModel.billingCycleStartDay.collectAsStateWithLifecycle()
     val geminiVaultState by viewModel.geminiVaultState.collectAsStateWithLifecycle()
     val currentSnapshot by viewModel.currentSnapshot.collectAsStateWithLifecycle()
     val transactionSortType by viewModel.transactionSortType.collectAsStateWithLifecycle()
@@ -342,29 +345,40 @@ fun SmartFinanceRootApp(viewModel: SmartFinanceViewModel) {
                                 overflow = TextOverflow.Ellipsis
                             )
 
-                            // Darunter klein der wischbare/wählbare Monat (< November 2026 >)
+                            // Darunter klein der wischbare/wählbare Monat (< November 2026 > oder < 15.11. – 14.12.26 >)
+                            val topBarPeriodLabel = if (billingCycleStartDay <= 1) {
+                                currentSnapshot.monthTitleFormatted
+                            } else {
+                                SmartFinanceEngine.formatCompactPeriodLabel(
+                                    start = LocalDate.ofEpochDay(currentSnapshot.periodStartEpoch),
+                                    end = LocalDate.ofEpochDay(currentSnapshot.periodEndEpoch)
+                                )
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ChevronLeft,
-                                    contentDescription = "Vorheriger Monat",
+                                    contentDescription = "Vorheriger Zeitraum",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
                                         .size(16.dp)
                                         .clickable { viewModel.previousPeriod() }
                                 )
                                 Text(
-                                    text = currentSnapshot.monthTitleFormatted,
+                                    text = topBarPeriodLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.clickable { viewModel.jumpToCurrentPeriod() }
                                 )
                                 Icon(
                                     imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = "Nächster Monat",
+                                    contentDescription = "Nächster Zeitraum",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
                                         .size(16.dp)
@@ -376,6 +390,8 @@ fun SmartFinanceRootApp(viewModel: SmartFinanceViewModel) {
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.clickable { viewModel.jumpToCurrentPeriod() }
                                     )
                                 }
@@ -654,6 +670,7 @@ fun SmartFinanceRootApp(viewModel: SmartFinanceViewModel) {
                             settingsState = settingsState,
                             vaultState = geminiVaultState,
                             onOpenApiKeyVault = viewModel::openApiKeyVaultSheet,
+                            onSelectBillingStartDay = viewModel::updateBillingStartDay,
                             onToggleAppLock = viewModel::setAppLockEnabled,
                             onSelectAppLockTimeout = viewModel::setAppLockTimeoutSeconds,
                             onToggleBackupReminder = viewModel::setBackupReminderEnabled,
@@ -684,16 +701,19 @@ fun SmartFinanceRootApp(viewModel: SmartFinanceViewModel) {
             onSaveCategory = viewModel::saveCategoryTab,
             onDeleteCategory = viewModel::deleteCategoryTab,
             onConfirmBooking = { title, amount, txType, category, dueDay, isFixed, interval, smooth12 ->
-                val targetYm = viewModel.yearMonthForPage(selectedMonthPage)
-                val safeDay = dueDay.coerceIn(1, targetYm.lengthOfMonth())
-                val bookingDate = targetYm.atDay(safeDay)
+                val targetYm = viewModel.yearMonthForPage(selectedMonthPage, billingCycleStartDay)
+                val bookingDate = SmartFinanceEngine.resolveDateInBillingPeriod(
+                    yearMonth = targetYm,
+                    startDay = billingCycleStartDay,
+                    dayOfMonth = dueDay
+                )
                 viewModel.addBooking(
                     title = title,
                     amount = amount,
                     transactionType = txType,
                     category = category,
                     date = bookingDate,
-                    dueDayOfMonth = safeDay,
+                    dueDayOfMonth = bookingDate.dayOfMonth,
                     isFixedRecurring = isFixed,
                     billingInterval = interval,
                     smoothOver12Months = smooth12

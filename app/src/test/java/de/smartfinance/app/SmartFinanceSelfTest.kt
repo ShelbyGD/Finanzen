@@ -5,6 +5,7 @@ import de.smartfinance.app.data.local.CategoryTabEntity
 import de.smartfinance.app.data.local.CategoryType
 import de.smartfinance.app.data.local.TransactionEntity
 import de.smartfinance.app.data.local.TransactionType
+import de.smartfinance.app.domain.ReceiptOcrParser
 import de.smartfinance.app.domain.SmartFinanceEngine
 import de.smartfinance.app.domain.TimeRangeMode
 import de.smartfinance.app.ui.SmartFinanceViewModel
@@ -1357,7 +1358,180 @@ class SmartFinanceSelfTest {
         assertEquals(36.91, afterSnapshot.additionalExpensesTotal - beforeSnapshot.additionalExpensesTotal, 0.001)
         assertEquals(-36.91, afterSnapshot.remainingFreeBudgetMonth - beforeSnapshot.remainingFreeBudgetMonth, 0.001)
     }
+
+    /**
+     * Test Billing Cycle 1–3:
+     * 1. startDay = 1 -> 01.11.2026 bis 30.11.2026
+     * 2. startDay = 15 -> 15.11.2026 bis 14.12.2026 (kein Überlapp am 15.!)
+     * 3. Jahreswechsel bei startDay = 15 im Dezember -> 15.12.2026 bis 14.01.2027
+     * 4. Aktiver Zeitraum am 07.12.2026 bei startDay = 15 -> 15.11.2026 bis 14.12.2026 inkl. exakter Filterung & Resttage.
+     */
+    @Test
+    fun testBillingCycle_resolveBillingPeriod_calendarCustomAndYearBoundary() {
+        // 1. Klassischer Kalendermonat (startDay = 1)
+        val (calStart, calEnd) = SmartFinanceEngine.resolveBillingPeriod(YearMonth.of(2026, 11), 1)
+        assertEquals(LocalDate.of(2026, 11, 1), calStart)
+        assertEquals(LocalDate.of(2026, 11, 30), calEnd)
+
+        // 2. Lohn-Zyklus ab 15. im November -> 15.11.2026 bis 14.12.2026 (kein Überlapp am 15.12.)
+        val (novStart, novEnd) = SmartFinanceEngine.resolveBillingPeriod(YearMonth.of(2026, 11), 15)
+        assertEquals(LocalDate.of(2026, 11, 15), novStart)
+        assertEquals(LocalDate.of(2026, 12, 14), novEnd)
+
+        // 3. Jahreswechsel bei startDay = 15 im Dezember -> 15.12.2026 bis 14.01.2027
+        val (decStart, decEnd) = SmartFinanceEngine.resolveBillingPeriod(YearMonth.of(2026, 12), 15)
+        assertEquals(LocalDate.of(2026, 12, 15), decStart)
+        assertEquals(LocalDate.of(2027, 1, 14), decEnd)
+        // Kein Tag doppelt gezählt: Tag nach novEnd ist exakt decStart
+        assertEquals(novEnd.plusDays(1), decStart)
+
+        // 4. Automatische Start-Periode am 07.12.2026 bei startDay = 15 -> November-Zyklus (15.11.–14.12.2026)
+        val dec7 = LocalDate.of(2026, 12, 7)
+        val activeYm = SmartFinanceEngine.resolveActiveYearMonth(dec7, 15)
+        assertEquals(YearMonth.of(2026, 11), activeYm)
+        val (activeStart, activeEnd) = SmartFinanceEngine.resolveBillingPeriod(activeYm, 15)
+        assertEquals(LocalDate.of(2026, 11, 15), activeStart)
+        assertEquals(LocalDate.of(2026, 12, 14), activeEnd)
+        assertEquals("15.11. – 14.12.26", SmartFinanceEngine.formatCompactPeriodLabel(activeStart, activeEnd))
+
+        // Cockpit-Filterung & Resttage: 07.12. bis inkl. 14.12. = 8 Resttage
+        val incomeCat = CategoryTabEntity(
+            id = 1L, name = "Gehalt", iconKey = "income", colorHex = 0xFF10B981, categoryType = CategoryType.INCOME
+        )
+        val expCat = CategoryTabEntity(
+            id = 2L, name = "Lebensmittel", iconKey = "cart", colorHex = 0xFF10B981, categoryType = CategoryType.VARIABLE_EXPENSE
+        )
+        val txs = listOf(
+            // Vor Zyklus (14.11.) -> darf NICHT zählen
+            TransactionEntity(id = 1L, title = "Alt", amount = 50.0, transactionType = TransactionType.EXPENSE, categoryId = 2L, categoryName = "Lebensmittel", dateEpochDay = LocalDate.of(2026, 11, 14).toEpochDay()),
+            // Im Zyklus (15.11.) -> Gehalt zählt
+            TransactionEntity(id = 2L, title = "Gehalt", amount = 2400.0, transactionType = TransactionType.INCOME, categoryId = 1L, categoryName = "Gehalt", dateEpochDay = LocalDate.of(2026, 11, 15).toEpochDay()),
+            // Im Zyklus (07.12.) -> Ausgabe zählt
+            TransactionEntity(id = 3L, title = "Einkauf", amount = 400.0, transactionType = TransactionType.EXPENSE, categoryId = 2L, categoryName = "Lebensmittel", dateEpochDay = dec7.toEpochDay()),
+            // Nach Zyklus (15.12.) -> darf NICHT zählen
+            TransactionEntity(id = 4L, title = "Nächster Zyklus", amount = 99.0, transactionType = TransactionType.EXPENSE, categoryId = 2L, categoryName = "Lebensmittel", dateEpochDay = LocalDate.of(2026, 12, 15).toEpochDay())
+        )
+        val snapshot = SmartFinanceEngine.analyzeMonth(
+            selectedYearMonth = activeYm,
+            today = dec7,
+            billingStartDay = 15,
+            avgWindowMonths = 3,
+            categories = listOf(incomeCat, expCat),
+            allTransactions = txs,
+            savingsGoals = emptyList()
+        )
+        assertEquals(2400.0, snapshot.actualIncome, 0.001)
+        assertEquals(400.0, snapshot.additionalExpensesTotal, 0.001)
+        assertEquals(2000.0, snapshot.remainingFreeBudgetMonth, 0.001)
+        assertEquals(8, snapshot.remainingDaysInMonth)
+        assertEquals(250.0, snapshot.dynamicDailyBudgetToday, 0.001)
+    }
+
+    /**
+     * Test 1-Klick-Markierung (Fixkosten & Monatl. Rate):
+     * Speichert & liest als Fixkosten (MONTHLY) bzw. Monatl. Rate (INSTALLMENT) markierte Buchungen
+     * und verifiziert, dass gelöschte Einträge beim Neustart niemals wiederhergestellt werden.
+     */
+    @Test
+    fun testFixedCostAndInstallmentTagging_persistsAndNeverAutoRegeneratesDeleted() {
+        val storedTransactions = mutableListOf<TransactionEntity>()
+        val storedCategories = mutableListOf(
+            CategoryTabEntity(
+                id = 10L,
+                name = "Fixkosten",
+                iconKey = "home",
+                colorHex = 0xFFF59E0B,
+                categoryType = CategoryType.FIXED_EXPENSE,
+                billingInterval = BillingInterval.MONTHLY
+            )
+        )
+        var nextId = 1L
+
+        val fakeDao = java.lang.reflect.Proxy.newProxyInstance(
+            de.smartfinance.app.data.local.SmartFinanceDao::class.java.classLoader,
+            arrayOf(de.smartfinance.app.data.local.SmartFinanceDao::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "getAllCategoryTabsOnce" -> storedCategories.toList()
+                "updateCategoryTab" -> {
+                    val updated = args[0] as CategoryTabEntity
+                    val idx = storedCategories.indexOfFirst { it.id == updated.id }
+                    if (idx >= 0) storedCategories[idx] = updated
+                    Unit
+                }
+                "insertTransaction" -> {
+                    val tx = args[0] as TransactionEntity
+                    val assigned = if (tx.id == 0L) tx.copy(id = nextId++) else tx
+                    storedTransactions.removeAll { it.id == assigned.id }
+                    storedTransactions.add(assigned)
+                    assigned.id
+                }
+                "updateTransaction" -> {
+                    val tx = args[0] as TransactionEntity
+                    val idx = storedTransactions.indexOfFirst { it.id == tx.id }
+                    if (idx >= 0) storedTransactions[idx] = tx
+                    Unit
+                }
+                "deleteTransaction" -> {
+                    val tx = args[0] as TransactionEntity
+                    storedTransactions.removeAll { it.id == tx.id }
+                    Unit
+                }
+                "getAllTransactionsOnce" -> storedTransactions.toList()
+                else -> kotlinx.coroutines.flow.emptyFlow<Any>()
+            }
+        } as de.smartfinance.app.data.local.SmartFinanceDao
+
+        val repo = de.smartfinance.app.data.repository.FinanceRepository(fakeDao)
+
+        kotlinx.coroutines.runBlocking {
+            val fixedCostTx = TransactionEntity(
+                title = "Miete",
+                amount = 750.0,
+                transactionType = TransactionType.EXPENSE,
+                categoryId = 10L,
+                categoryName = "Fixkosten",
+                dateEpochDay = testToday.toEpochDay(),
+                isFixedRecurring = true,
+                billingInterval = BillingInterval.MONTHLY
+            )
+            val installmentTx = TransactionEntity(
+                title = "Laptop Rate",
+                amount = 95.0,
+                transactionType = TransactionType.EXPENSE,
+                categoryId = 10L,
+                categoryName = "Fixkosten",
+                dateEpochDay = testToday.toEpochDay(),
+                isFixedRecurring = true,
+                billingInterval = BillingInterval.INSTALLMENT
+            )
+
+            repo.addTransaction(fixedCostTx)
+            repo.addTransaction(installmentTx)
+
+            assertEquals(2, storedTransactions.size)
+            val savedFixed = storedTransactions.first { it.title == "Miete" }
+            val savedInstallment = storedTransactions.first { it.title == "Laptop Rate" }
+            assertEquals(true, savedFixed.isFixedRecurring)
+            assertEquals(BillingInterval.MONTHLY, savedFixed.billingInterval)
+            assertEquals(true, savedInstallment.isFixedRecurring)
+            assertEquals(BillingInterval.INSTALLMENT, savedInstallment.billingInterval)
+
+            // Löschen beider Buchungen + simulierter App-Neustart / Sync
+            repo.deleteTransaction(savedFixed)
+            repo.deleteTransaction(savedInstallment)
+            assertEquals(0, storedTransactions.size)
+
+            repo.ensureInitializedAndSyncRecurring()
+            repo.processDueRecurringBookings(testToday)
+            repo.processDueRecurringBookings(testToday.plusMonths(1))
+        }
+
+        // Gelöschte Fixkosten / Raten dürfen niemals automatisch wieder erscheinen
+        assertEquals(0, storedTransactions.size)
+    }
 }
+
 
 
 

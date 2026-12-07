@@ -11,9 +11,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +51,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.smartfinance.app.core.UserSettingsState
+import de.smartfinance.app.data.local.BillingInterval
 import de.smartfinance.app.data.local.CategoryTabEntity
 import de.smartfinance.app.data.local.CategoryType
 import de.smartfinance.app.data.local.TransactionEntity
@@ -211,11 +215,17 @@ private fun OverviewMonthContent(
         categories.firstOrNull { it.categoryType == CategoryType.INCOME }
     }
 
-    val periodTransactions = remember(allTransactions, snapshot.selectedYearMonth, selectedCategoryId, sortType) {
+    val periodTransactions = remember(
+        allTransactions,
+        snapshot.periodStartEpoch,
+        snapshot.periodEndEpoch,
+        selectedCategoryId,
+        sortType
+    ) {
         val filtered = allTransactions
             .filter { !it.isArchived }
             .filter { tx ->
-                YearMonth.from(LocalDate.ofEpochDay(tx.dateEpochDay)) == snapshot.selectedYearMonth
+                tx.dateEpochDay in snapshot.periodStartEpoch..snapshot.periodEndEpoch
             }
             .filter { tx ->
                 selectedCategoryId == null || tx.categoryId == selectedCategoryId
@@ -495,12 +505,18 @@ private fun HeroBudgetCard(
                     )
                 }
 
-                val daysLabel = "${snapshot.remainingDaysInMonth} Tage bis Monatsende >"
+                val daysLabel = if (snapshot.billingStartDay > 1) {
+                    "${snapshot.remainingDaysInMonth} Tage bis Zyklusende >"
+                } else {
+                    "${snapshot.remainingDaysInMonth} Tage bis Monatsende >"
+                }
                 Text(
                     text = daysLabel,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
@@ -1405,6 +1421,15 @@ private fun BackupReminderCard(
     }
 }
 
+private enum class BookingTypeFilter(val label: String) {
+    ALL("Alle"),
+    FIXED_COSTS("Fixkosten"),
+    INSTALLMENTS("Raten")
+}
+
+private val FixedCostAmber = Color(0xFFF59E0B)
+private val InstallmentCyan = Color(0xFF0EA5E9)
+
 @Composable
 private fun RecentBookingsGroupedSection(
     transactions: List<TransactionEntity>,
@@ -1420,6 +1445,25 @@ private fun RecentBookingsGroupedSection(
     onArchiveTransaction: (TransactionEntity) -> Unit = {},
     onEmptyClick: () -> Unit
 ) {
+    var bookingFilter by rememberSaveable { mutableStateOf(BookingTypeFilter.ALL) }
+
+    val filteredTransactions = remember(transactions, bookingFilter) {
+        when (bookingFilter) {
+            BookingTypeFilter.ALL -> transactions
+            BookingTypeFilter.FIXED_COSTS -> transactions.filter {
+                !it.isIncome && it.isFixedRecurring && it.billingInterval != BillingInterval.INSTALLMENT
+            }
+            BookingTypeFilter.INSTALLMENTS -> transactions.filter {
+                !it.isIncome && it.billingInterval == BillingInterval.INSTALLMENT
+            }
+        }
+    }
+
+    val filteredSum = remember(filteredTransactions, bookingFilter) {
+        if (bookingFilter == BookingTypeFilter.ALL) 0.0
+        else filteredTransactions.sumOf { kotlin.math.abs(it.amount) }
+    }
+
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1460,7 +1504,7 @@ private fun RecentBookingsGroupedSection(
                     )
                 } else {
                     Text(
-                        text = "${transactions.size} Einträge",
+                        text = "${filteredTransactions.size} Einträge",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1519,6 +1563,73 @@ private fun RecentBookingsGroupedSection(
             }
         }
 
+        // Kompakte Filter-Chips: Alle | Fixkosten | Raten (+ aktive Summe)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BookingTypeFilter.entries.forEach { filterOption ->
+                val selected = bookingFilter == filterOption
+                val containerColor = when (filterOption) {
+                    BookingTypeFilter.ALL -> MaterialTheme.colorScheme.primaryContainer
+                    BookingTypeFilter.FIXED_COSTS -> FixedCostAmber.copy(alpha = 0.20f)
+                    BookingTypeFilter.INSTALLMENTS -> InstallmentCyan.copy(alpha = 0.20f)
+                }
+                val labelColor = when (filterOption) {
+                    BookingTypeFilter.ALL -> MaterialTheme.colorScheme.onPrimaryContainer
+                    BookingTypeFilter.FIXED_COSTS -> FixedCostAmber
+                    BookingTypeFilter.INSTALLMENTS -> InstallmentCyan
+                }
+                val borderColor = when (filterOption) {
+                    BookingTypeFilter.ALL -> MaterialTheme.colorScheme.primary
+                    BookingTypeFilter.FIXED_COSTS -> FixedCostAmber
+                    BookingTypeFilter.INSTALLMENTS -> InstallmentCyan
+                }
+
+                FilterChip(
+                    selected = selected,
+                    onClick = { bookingFilter = filterOption },
+                    label = {
+                        Text(
+                            text = filterOption.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = containerColor,
+                        selectedLabelColor = labelColor
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        selectedBorderColor = borderColor,
+                        selectedBorderWidth = 1.dp
+                    ),
+                    modifier = Modifier.height(32.dp)
+                )
+            }
+
+            if (bookingFilter != BookingTypeFilter.ALL) {
+                Spacer(modifier = Modifier.weight(1f))
+                val sumColor = if (bookingFilter == BookingTypeFilter.FIXED_COSTS) FixedCostAmber else InstallmentCyan
+                Text(
+                    text = "${bookingFilter.label}: -${SmartFinanceEngine.formatEuro(filteredSum)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = sumColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1527,7 +1638,7 @@ private fun RecentBookingsGroupedSection(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
         ) {
-            if (transactions.isEmpty()) {
+            if (filteredTransactions.isEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1543,14 +1654,18 @@ private fun RecentBookingsGroupedSection(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Noch keine Einträge vorhanden – tippe hier oder auf +, um deine eigenen Werte einzutragen",
+                        text = if (bookingFilter == BookingTypeFilter.ALL) {
+                            "Noch keine Einträge vorhanden – tippe hier oder auf +, um deine eigenen Werte einzutragen"
+                        } else {
+                            "Keine Buchungen unter \"${bookingFilter.label}\" in diesem Zeitraum"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             } else {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    val visibleTransactions = transactions.take(25)
+                    val visibleTransactions = filteredTransactions.take(25)
                     visibleTransactions.forEachIndexed { index, tx ->
                         key(tx.id) {
                             SwipeableTransactionItem(
@@ -1650,6 +1765,13 @@ private fun SwipeableTransactionItem(
             ) {
                 val iconKey = tx.resolveIconKey(category?.iconKey)
                 val isIncome = tx.transactionType == TransactionType.INCOME
+                val isInstallment = !isIncome && tx.billingInterval == BillingInterval.INSTALLMENT
+                val isFixedCost = !isIncome && tx.isFixedRecurring && tx.billingInterval != BillingInterval.INSTALLMENT
+                val leftBarColor = when {
+                    isInstallment -> InstallmentCyan
+                    isFixedCost -> FixedCostAmber
+                    else -> null
+                }
                 val dateStr = LocalDate.ofEpochDay(tx.dateEpochDay)
                     .format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))
 
@@ -1661,71 +1783,123 @@ private fun SwipeableTransactionItem(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSelectTransaction(tx) }
-                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .height(IntrinsicSize.Min)
+                        .clickable { onSelectTransaction(tx) },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (leftBarColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .background(leftBarColor)
+                        )
+                    }
+
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = if (leftBarColor != null) 13.dp else 16.dp,
+                                end = 16.dp,
+                                top = 13.dp,
+                                bottom = 13.dp
+                            ),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (showIcons) {
-                            val circleBg = if (isIncome) Color(0xFF00E676).copy(alpha = 0.20f) else accentColor.copy(alpha = 0.15f)
-                            val iconTint = if (isIncome) Color(0xFF00E676) else accentColor
-                            Surface(
-                                shape = CircleShape,
-                                color = circleBg,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = CategoryIconCatalog.iconForKey(iconKey),
-                                        contentDescription = tx.title,
-                                        tint = iconTint,
-                                        modifier = Modifier.size(20.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            if (showIcons) {
+                                val circleBg = if (isIncome) Color(0xFF00E676).copy(alpha = 0.20f) else accentColor.copy(alpha = 0.15f)
+                                val iconTint = if (isIncome) Color(0xFF00E676) else accentColor
+                                Surface(
+                                    shape = CircleShape,
+                                    color = circleBg,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = CategoryIconCatalog.iconForKey(iconKey),
+                                            contentDescription = tx.title,
+                                            tint = iconTint,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = tx.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subLabel = buildString {
+                                    append(dateStr)
+                                    append(" • ")
+                                    append(tx.categoryName)
+                                    if (tx.smoothOver12Months) append(" • 1/12")
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = subLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
+                                    if (isFixedCost || isInstallment) {
+                                        val badgeColor = if (isInstallment) InstallmentCyan else FixedCostAmber
+                                        val badgeText = if (isInstallment) "Rate" else "Fixkosten"
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = badgeColor.copy(alpha = 0.15f)
+                                        ) {
+                                            Text(
+                                                text = badgeText,
+                                                fontSize = 10.sp,
+                                                lineHeight = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = badgeColor,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
-
-                            Spacer(modifier = Modifier.width(12.dp))
                         }
 
-                        Column {
-                            Text(
-                                text = tx.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val subLabel = buildString {
-                                append(dateStr)
-                                append(" • ")
-                                append(tx.categoryName)
-                                if (tx.smoothOver12Months) append(" • 1/12")
-                            }
-                            Text(
-                                text = subLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        val prefix = if (isIncome) "+" else "-"
+                        val amountColor = if (isIncome) {
+                            Color(0xFF00E676)
+                        } else {
+                            MaterialTheme.colorScheme.error
                         }
+                        Text(
+                            text = "$prefix${SmartFinanceEngine.formatEuro(kotlin.math.abs(tx.amount))}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = amountColor,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
-
-                    val prefix = if (isIncome) "+" else "-"
-                    val amountColor = if (isIncome) {
-                        Color(0xFF00E676)
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    }
-                    Text(
-                        text = "$prefix${SmartFinanceEngine.formatEuro(kotlin.math.abs(tx.amount))}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = amountColor
-                    )
                 }
             }
         }

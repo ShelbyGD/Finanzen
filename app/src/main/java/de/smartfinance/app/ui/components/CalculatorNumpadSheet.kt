@@ -40,6 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -162,9 +163,7 @@ fun CalculatorNumpadSheet(
     var showManageCategoriesDialog by remember { mutableStateOf(false) }
     var categoryDialogTarget by remember { mutableStateOf<CategoryTabEntity?>(null) }
     var selectedCategory by remember(defaultCategory) { mutableStateOf(defaultCategory) }
-    var isFixedRecurring by remember(selectedCategory) {
-        mutableStateOf(selectedCategory?.categoryType == CategoryType.FIXED_EXPENSE)
-    }
+    var selectedCostTag by remember { mutableStateOf(ExpenseCostTag.ONE_TIME) }
     var dueDayOfMonth by remember(selectedCategory) {
         mutableIntStateOf(selectedCategory?.dueDayOfMonth ?: LocalDate.now().dayOfMonth)
     }
@@ -674,7 +673,6 @@ fun CalculatorNumpadSheet(
                             onLongClick = { categoryDialogTarget = cat; showCategoryNameDialog = true },
                             onClick = {
                             selectedCategory = cat
-                            isFixedRecurring = cat.categoryType == CategoryType.FIXED_EXPENSE
                             if (cat.dueDayOfMonth != null) {
                                 dueDayOfMonth = cat.dueDayOfMonth
                             }
@@ -739,6 +737,13 @@ fun CalculatorNumpadSheet(
                     },
                     singleLine = true,
                     modifier = Modifier.width(104.dp)
+                )
+            }
+
+            if (isExpenseSelected) {
+                ExpenseCostTypeChipRow(
+                    selectedTag = selectedCostTag,
+                    onSelectTag = { selectedCostTag = it }
                 )
             }
 
@@ -817,14 +822,24 @@ fun CalculatorNumpadSheet(
                     val cat = selectedCategory ?: categories.firstOrNull()
                     if (cat != null && absEvaluatedAmount > 0.0) {
                         isSubmitting = true
+                        val finalIsFixed = if (isExpense) {
+                            smoothOver12Months || selectedCostTag.isFixedRecurring
+                        } else {
+                            false
+                        }
+                        val finalInterval = if (isExpense) {
+                            if (smoothOver12Months) BillingInterval.YEARLY else selectedCostTag.billingInterval
+                        } else {
+                            BillingInterval.ONE_TIME
+                        }
                         onConfirmBooking(
                             titleText.ifBlank { cat.name },
                             absEvaluatedAmount,
                             if (isExpense) TransactionType.EXPENSE else TransactionType.INCOME,
                             cat,
                             dueDayOfMonth,
-                            isFixedRecurring || smoothOver12Months,
-                            if (smoothOver12Months) BillingInterval.YEARLY else BillingInterval.ONE_TIME,
+                            finalIsFixed,
+                            finalInterval,
                             smoothOver12Months
                         )
                         onDismiss()
@@ -850,6 +865,93 @@ fun CalculatorNumpadSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+internal enum class ExpenseCostTag(
+    val label: String,
+    val isFixedRecurring: Boolean,
+    val billingInterval: String
+) {
+    ONE_TIME("Einmalig", false, BillingInterval.ONE_TIME),
+    FIXED_COST("Fixkosten", true, BillingInterval.MONTHLY),
+    INSTALLMENT("Monatl. Rate", true, BillingInterval.INSTALLMENT);
+
+    companion object {
+        fun fromTransaction(isFixedRecurring: Boolean, billingInterval: String): ExpenseCostTag {
+            return when {
+                billingInterval == BillingInterval.INSTALLMENT -> INSTALLMENT
+                isFixedRecurring -> FIXED_COST
+                else -> ONE_TIME
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ExpenseCostTypeChipRow(
+    selectedTag: ExpenseCostTag,
+    onSelectTag: (ExpenseCostTag) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fixedAmber = Color(0xFFF59E0B)
+    val installmentCyan = Color(0xFF0EA5E9)
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ExpenseCostTag.entries.forEach { tag ->
+            val selected = selectedTag == tag
+            val selectedContainerColor = when (tag) {
+                ExpenseCostTag.ONE_TIME -> MaterialTheme.colorScheme.primaryContainer
+                ExpenseCostTag.FIXED_COST -> fixedAmber.copy(alpha = 0.20f)
+                ExpenseCostTag.INSTALLMENT -> installmentCyan.copy(alpha = 0.20f)
+            }
+            val selectedLabelColor = when (tag) {
+                ExpenseCostTag.ONE_TIME -> MaterialTheme.colorScheme.onPrimaryContainer
+                ExpenseCostTag.FIXED_COST -> fixedAmber
+                ExpenseCostTag.INSTALLMENT -> installmentCyan
+            }
+            val selectedBorderColor = when (tag) {
+                ExpenseCostTag.ONE_TIME -> MaterialTheme.colorScheme.primary
+                ExpenseCostTag.FIXED_COST -> fixedAmber
+                ExpenseCostTag.INSTALLMENT -> installmentCyan
+            }
+
+            FilterChip(
+                selected = selected,
+                onClick = { onSelectTag(tag) },
+                modifier = Modifier.weight(1f),
+                label = {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tag.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = selectedContainerColor,
+                    selectedLabelColor = selectedLabelColor
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    selectedBorderColor = selectedBorderColor,
+                    selectedBorderWidth = 1.dp
+                )
+            )
         }
     }
 }

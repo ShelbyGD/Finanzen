@@ -20,6 +20,7 @@ object TransactionType {
 object BillingInterval {
     const val ONE_TIME = "ONE_TIME"
     const val MONTHLY = "MONTHLY"
+    const val INSTALLMENT = "INSTALLMENT"
     const val QUARTERLY = "QUARTERLY"
     const val YEARLY = "YEARLY"
 }
